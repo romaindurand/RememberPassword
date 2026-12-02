@@ -2,6 +2,8 @@
 
 RememberPassword adds a **Remember password** checkbox to Valheim's password prompt. Check it when joining a password-protected server. Once the server accepts your connection, the mod saves the password for that server and submits it automatically on future connections.
 
+![Valheim’s Enter Password dialog with an empty password field and the Remember password checkbox beneath it](https://raw.githubusercontent.com/romaindurand/RememberPassword/main/docs/screenshots/password-prompt.png)
+
 If the server reports that the saved password is wrong, the mod forgets it. Join the server again to enter the new password. Other connection errors leave the saved password in place.
 
 ## Installation
