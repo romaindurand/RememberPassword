@@ -1,0 +1,10 @@
+[package]
+namespace = "romaindurand"
+name = "RememberPassword"
+
+[publish]
+repository = "https://thunderstore.io"
+communities = ["valheim"]
+
+[publish.categories]
+valheim = ["mods", "client-side", "utility"]
