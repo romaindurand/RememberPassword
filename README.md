@@ -6,8 +6,17 @@ RememberPassword adds a **Remember password** checkbox to Valheim's password pro
 
 If the server reports that the saved password is wrong, the mod forgets it. Join the server again to enter the new password. Other connection errors leave the saved password in place.
 
+## Continue
+
+Select **Continue** below **Start Game** to use the last character and destination you launched with RememberPassword. The button becomes available after you launch a world or join a server once with this version.
+
+Continue opens local worlds in solo mode. For servers, it uses Valheim's usual join flow and submits any saved password automatically. If the character or local world is missing, choose another one through **Start Game**.
+
 ## Installation
 
-Install BepInExPack for Valheim and RememberPassword on your Windows client. For a manual installation, place `RememberPassword.dll` in `BepInEx/plugins/RememberPassword/`. The mod runs entirely on the client. A vanilla server can accept connections as usual.
+Install BepInExPack for Valheim and RememberPassword on your Windows or Linux client. For a manual installation, place `RememberPassword.dll` in `BepInEx/plugins/RememberPassword/`. The mod runs entirely on the client. A vanilla server can accept connections as usual.
 
-Passwords are encrypted for your Windows user account using Windows Data Protection. The encrypted files are kept in `BepInEx/config/fr.romaindurand.rememberpassword/` in your profile. Delete that directory to forget all saved passwords.
+## Password storage
+
+- **Windows** uses Windows Data Protection. Delete `BepInEx/config/fr.romaindurand.rememberpassword/` in your profile to forget all saved passwords.
+- **Linux** uses the session keyring through Secret Service and `libsecret` when available. If the Secret Service provider or `libsecret` is missing, the checkbox says **Remember password (plain text)**. Checking it stores the password without encryption in `$XDG_DATA_HOME/fr.romaindurand.rememberpassword/`, normally `~/.local/share/fr.romaindurand.rememberpassword/`. The directory and files use owner-only permissions. Delete the directory to clear the plain-text passwords. The mod uses the keyring again if one becomes available.

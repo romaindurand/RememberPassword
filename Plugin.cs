@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using BepInEx;
 using GUIFramework;
 using HarmonyLib;
@@ -12,24 +14,42 @@ namespace RememberPassword
     public sealed class Plugin : BaseUnityPlugin
     {
         private const string Guid = "fr.romaindurand.rememberpassword";
-        private const string Version = "1.1.0";
+        private const string Version = "1.3.0";
 
         private static Plugin instance;
         private readonly RememberCheckbox checkboxStyle = new RememberCheckbox();
         private Harmony harmony;
-        private PasswordStore store;
+        private PasswordStore fileStore;
+        private LinuxKeyring keyring;
         private Attempt attempt;
+        private ContinueMenu continueMenu;
 
         private void Awake()
         {
             Logger.LogInfo($"RememberPassword {Info.Metadata.Version} loaded ({Info.Metadata.GUID}).");
-            if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+            Action<string> warn = message => Logger.LogWarning(message);
+            if (Environment.OSVersion.Platform == PlatformID.Win32NT)
             {
-                Logger.LogWarning("RememberPassword requires Windows to protect saved passwords.");
+                fileStore = new PasswordStore(Path.Combine(Paths.ConfigPath, Guid), warn,
+                    (data, key) => ProtectedData.Protect(data, key, DataProtectionScope.CurrentUser),
+                    (data, key) => ProtectedData.Unprotect(data, key, DataProtectionScope.CurrentUser));
+            }
+            else if (Application.platform == RuntimePlatform.LinuxPlayer)
+            {
+                keyring = new LinuxKeyring(warn);
+                string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+                    Environment.SpecialFolderOption.DoNotVerify);
+                if (!string.IsNullOrEmpty(localData))
+                    fileStore = new PasswordStore(Path.Combine(localData, Guid), warn);
+            }
+            else
+            {
+                Logger.LogWarning("RememberPassword supports Windows and Linux clients.");
                 return;
             }
 
-            store = new PasswordStore(Path.Combine(Paths.ConfigPath, Guid), message => Logger.LogWarning(message));
+            continueMenu = new ContinueMenu(Config.Bind("Continue", "LastSession", "",
+                "The character and destination used by the Continue button."), warn);
             instance = this;
             harmony = new Harmony(Guid);
             harmony.PatchAll(typeof(Plugin).Assembly);
@@ -38,11 +58,12 @@ namespace RememberPassword
         private void OnDestroy()
         {
             harmony?.UnpatchSelf();
+            continueMenu?.Detach();
             CloseAttempt();
             instance = null;
         }
 
-        private void OpenPrompt(ZNet network, ZRpc rpc, string server, PasswordAttempt password)
+        private void OpenPrompt(ZNet network, ZRpc rpc, string server, PasswordAttempt password, IPasswordStore store)
         {
             if (!network.m_passwordDialog)
                 return;
@@ -51,13 +72,14 @@ namespace RememberPassword
             if (!input || !input.textComponent)
                 return;
 
-            string caption = Localization.instance.GetSelectedLanguage() == "French"
-                ? "Mémoriser le mot de passe"
-                : "Remember password";
+            bool french = Localization.instance.GetSelectedLanguage() == "French";
+            string caption = french ? "Mémoriser le mot de passe" : "Remember password";
+            if (store.IsPlaintext)
+                caption = french ? "Mémoriser (en clair)" : "Remember password (plain text)";
             Toggle checkbox = checkboxStyle.Create(input, caption);
             checkbox.SetIsOnWithoutNotify(false);
             checkbox.onValueChanged.AddListener(_ => input.ActivateInputField());
-            attempt = new Attempt(network, rpc, server, password, input, checkbox);
+            attempt = new Attempt(network, rpc, server, password, store, input, checkbox);
         }
 
         private void CloseAttempt()
@@ -81,17 +103,19 @@ namespace RememberPassword
             internal readonly ZRpc Rpc;
             internal readonly string Server;
             internal readonly PasswordAttempt Password;
+            internal readonly IPasswordStore Store;
             internal readonly GuiInputField Input;
             internal readonly Toggle Checkbox;
             internal readonly Navigation OriginalNavigation;
 
-            internal Attempt(ZNet network, ZRpc rpc, string server, PasswordAttempt password,
+            internal Attempt(ZNet network, ZRpc rpc, string server, PasswordAttempt password, IPasswordStore store,
                 GuiInputField input = null, Toggle checkbox = null)
             {
                 Network = network;
                 Rpc = rpc;
                 Server = server;
                 Password = password;
+                Store = store;
                 Input = input;
                 Checkbox = checkbox;
 
@@ -109,13 +133,38 @@ namespace RememberPassword
         [HarmonyPatch(typeof(FejdStartup), "TransitionToMainScene")]
         private static class MenuStyle
         {
-            private static void Prefix(FejdStartup __instance)
+            private static void Prefix(FejdStartup __instance, bool ___m_startingWorld, World ___m_world,
+                List<PlayerProfile> ___m_profiles, int ___m_profileIndex)
             {
                 Toggle template = __instance.m_samePlatformOnlyToggleJoinPanel;
                 if (!template)
                     template = __instance.m_crossplayServerToggle;
                 instance.checkboxStyle.CaptureStyle(template);
+
+                if (___m_profiles != null && ___m_profileIndex >= 0 && ___m_profileIndex < ___m_profiles.Count)
+                {
+                    instance.continueMenu.Record(___m_profiles[___m_profileIndex],
+                        ___m_startingWorld ? ___m_world : null, __instance.GetServerToJoin());
+                }
             }
+        }
+
+        [HarmonyPatch(typeof(FejdStartup), "Start")]
+        private static class MainMenu
+        {
+            private static void Postfix(FejdStartup __instance) => instance.continueMenu.Attach(__instance);
+        }
+
+        [HarmonyPatch(typeof(FejdStartup), "OnLanguageChange")]
+        private static class MenuLanguageChanged
+        {
+            private static void Postfix() => instance.continueMenu.UpdateLabel();
+        }
+
+        [HarmonyPatch(typeof(FejdStartup), "OnSavesModified")]
+        private static class MenuSavesChanged
+        {
+            private static void Postfix() => instance.continueMenu.Refresh();
         }
 
         [HarmonyPatch(typeof(ZNet), "RPC_ClientHandshake")]
@@ -136,16 +185,30 @@ namespace RememberPassword
                 if (server == null)
                     return;
 
-                var password = new PasswordAttempt(instance.store.Read(server));
+                IPasswordStore store;
+                string saved;
+                if (instance.keyring != null && instance.keyring.TryRead(server, out saved))
+                {
+                    store = instance.keyring;
+                }
+                else
+                {
+                    store = instance.fileStore;
+                    if (store == null)
+                        return;
+                    saved = store.Read(server);
+                }
+
+                var password = new PasswordAttempt(saved);
                 if (password.HasSavedPassword)
                 {
-                    instance.attempt = new Attempt(__instance, __0, server, password);
+                    instance.attempt = new Attempt(__instance, __0, server, password, store);
                     // This branch keeps the native salt setup and calls SendPeerInfo without opening the dialog.
                     __1 = false;
                 }
                 else
                 {
-                    instance.OpenPrompt(__instance, __0, server, password);
+                    instance.OpenPrompt(__instance, __0, server, password, store);
                 }
             }
         }
@@ -172,7 +235,7 @@ namespace RememberPassword
                     return;
 
                 if (current.Password.PasswordToSave != null)
-                    instance.store.Save(current.Server, current.Password.PasswordToSave);
+                    current.Store.Save(current.Server, current.Password.PasswordToSave);
 
                 instance.CloseAttempt();
             }
@@ -188,8 +251,8 @@ namespace RememberPassword
                     return;
 
                 string rejected = current.Password.RejectedPassword(__1 == (int)ZNet.ConnectionStatus.ErrorPassword);
-                if (rejected != null && instance.store.Read(current.Server) == rejected)
-                    instance.store.Forget(current.Server);
+                if (rejected != null && current.Store.Read(current.Server) == rejected)
+                    current.Store.Forget(current.Server);
 
                 instance.CloseAttempt();
             }

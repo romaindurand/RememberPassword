@@ -1,28 +1,36 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
 namespace RememberPassword
 {
-    internal sealed class PasswordStore
+    internal sealed class PasswordStore : IPasswordStore
     {
         private readonly string directory;
         private readonly Action<string> warn;
+        private readonly Func<byte[], byte[], byte[]> protect;
+        private readonly Func<byte[], byte[], byte[]> unprotect;
 
-        internal PasswordStore(string directory, Action<string> warn)
+        internal PasswordStore(string directory, Action<string> warn,
+            Func<byte[], byte[], byte[]> protect = null, Func<byte[], byte[], byte[]> unprotect = null)
         {
             this.directory = directory;
             this.warn = warn;
+            this.protect = protect;
+            this.unprotect = unprotect;
         }
 
-        internal string Read(string server)
+        public bool IsPlaintext => protect == null;
+
+        public string Read(string server)
         {
             try
             {
                 byte[] key = KeyFor(server);
-                byte[] encrypted = File.ReadAllBytes(PathFor(key));
-                byte[] password = ProtectedData.Unprotect(encrypted, key, DataProtectionScope.CurrentUser);
+                byte[] data = File.ReadAllBytes(PathFor(key));
+                byte[] password = IsPlaintext ? data : unprotect(data, key);
                 return Encoding.UTF8.GetString(password);
             }
             catch (Exception error) when (error is FileNotFoundException || error is DirectoryNotFoundException)
@@ -36,17 +44,30 @@ namespace RememberPassword
             }
         }
 
-        internal void Save(string server, string password)
+        public void Save(string server, string password)
         {
             string temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+            bool created = false;
             try
             {
                 byte[] key = KeyFor(server);
-                byte[] encrypted = ProtectedData.Protect(Encoding.UTF8.GetBytes(password), key,
-                    DataProtectionScope.CurrentUser);
+                byte[] data = Encoding.UTF8.GetBytes(password);
+                if (!IsPlaintext)
+                    data = protect(data, key);
+
                 string path = PathFor(key);
                 Directory.CreateDirectory(directory);
-                File.WriteAllBytes(temporary, encrypted);
+                if (IsPlaintext)
+                    SetPrivatePermissions(directory, 0x1C0); // 0700
+
+                using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    created = true;
+                    if (IsPlaintext)
+                        SetPrivatePermissions(temporary, 0x180); // 0600
+                    file.Write(data, 0, data.Length);
+                }
+
                 if (File.Exists(path))
                     File.Replace(temporary, path, null);
                 else
@@ -58,11 +79,12 @@ namespace RememberPassword
             }
             finally
             {
-                DeleteFile(temporary);
+                if (created)
+                    DeleteFile(temporary);
             }
         }
 
-        internal bool Forget(string server)
+        public bool Forget(string server)
         {
             return DeleteFile(PathFor(KeyFor(server)));
         }
@@ -92,7 +114,16 @@ namespace RememberPassword
         }
 
         private string PathFor(byte[] key) =>
-            Path.Combine(directory, BitConverter.ToString(key).Replace("-", "") + ".bin");
+            Path.Combine(directory, BitConverter.ToString(key).Replace("-", "") + (IsPlaintext ? ".txt" : ".bin"));
+
+        private static void SetPrivatePermissions(string path, uint mode)
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 || Chmod(path, mode) != 0)
+                throw new IOException("Unable to set private permissions for password storage.");
+        }
+
+        [DllImport("libc", EntryPoint = "chmod")]
+        private static extern int Chmod(string path, uint mode);
 
         private static bool IsStorageError(Exception error) =>
             error is IOException || error is UnauthorizedAccessException || error is CryptographicException

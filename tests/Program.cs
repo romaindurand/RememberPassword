@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Linq;
 using RememberPassword;
 
 string Key(string playFab = null, ulong steam = 0, string host = null, int port = 0) =>
@@ -46,3 +48,58 @@ Check(manual.Submit("typed", true) == "typed" && manual.PasswordToSave == "typed
 Check(manual.RejectedPassword(true) == null, "A wrong manual password must not delete an existing credential.");
 
 Console.WriteLine("11 password submission checks passed.");
+
+var world = new ResumeSelection("équipage | local", 17, ResumeKind.World, "monde | brume", worldId: 965);
+var restoredWorld = ResumeSelection.Decode(world.Encode());
+Check(restoredWorld.MatchesProfile("équipage | local", 17), "Continue must round-trip the exact character.");
+Check(!restoredWorld.MatchesProfile("équipage | local", 18), "A replacement character with the same filename must not be used.");
+Check(restoredWorld.MatchesWorld("monde | brume", 965), "Continue must round-trip a local world.");
+Check(!restoredWorld.MatchesWorld("monde | brume", 966), "A replacement world with the same name must not be used.");
+
+var dedicated = ResumeSelection.Decode(new ResumeSelection("character", 17, ResumeKind.Dedicated, "2001:db8::1", port: 2457).Encode());
+Check(dedicated.Kind == ResumeKind.Dedicated && dedicated.Target == "2001:db8::1" && dedicated.Port == 2457,
+    "Continue must preserve the dedicated endpoint and port.");
+var steam = ResumeSelection.Decode(new ResumeSelection("character", 17, ResumeKind.Steam, "76561198000000000").Encode());
+Check(steam.Kind == ResumeKind.Steam && steam.Target == "76561198000000000", "Continue must preserve a Steam server ID.");
+var crossplay = ResumeSelection.Decode(new ResumeSelection("character", 17, ResumeKind.Crossplay, "playfab-id", owner: "Steam_123").Encode());
+Check(crossplay.Kind == ResumeKind.Crossplay && crossplay.Target == "playfab-id" && crossplay.Owner == "Steam_123",
+    "Continue must preserve the crossplay host ID and owner.");
+Check(ResumeSelection.Decode("") == null && ResumeSelection.Decode("incorrect") == null,
+    "Missing or malformed history must leave Continue unavailable.");
+Check(ResumeSelection.Decode(new ResumeSelection("character", 17, ResumeKind.Dedicated, "server.example").Encode()) == null,
+    "An incomplete dedicated endpoint must not be launched.");
+Console.WriteLine("9 Continue history checks passed.");
+
+if (OperatingSystem.IsLinux())
+{
+    string root = Path.Combine(Path.GetTempPath(), "rememberpassword-test-" + Guid.NewGuid().ToString("N"));
+    var fileStore = new PasswordStore(root, warning => throw new Exception(warning));
+    try
+    {
+        const string server = "address:[example.test]:2456";
+        const string password = "mot-de-passe-é";
+        Check(fileStore.IsPlaintext, "The fallback checkbox must disclose plain-text storage.");
+        Check(fileStore.Read(server) == null, "A new fallback store must be empty.");
+        fileStore.Save(server, password);
+        string file = Directory.GetFiles(root).Single();
+        Check(File.GetUnixFileMode(root) == (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute),
+            "The fallback directory must only be accessible to its owner.");
+        Check(File.GetUnixFileMode(file) == (UnixFileMode.UserRead | UnixFileMode.UserWrite),
+            "The fallback file must only be readable and writable by its owner.");
+        Check(File.ReadAllText(file) == password && fileStore.Read(server) == password,
+            "The fallback must round-trip a non-ASCII password.");
+        Check(fileStore.Read("address:[another.test]:2456") == null, "The fallback must isolate servers.");
+        fileStore.Save(server, "replacement");
+        Check(fileStore.Read(server) == "replacement" && Directory.GetFiles(root).Length == 1
+            && File.GetUnixFileMode(file) == (UnixFileMode.UserRead | UnixFileMode.UserWrite),
+            "Replacing a fallback password must leave a single updated file with private permissions.");
+        Check(fileStore.Forget(server) && fileStore.Read(server) == null,
+            "Rejecting a fallback password must let the mod remove it.");
+        Console.WriteLine("8 Linux fallback storage checks passed.");
+    }
+    finally
+    {
+        if (Directory.Exists(root))
+            Directory.Delete(root, true);
+    }
+}
