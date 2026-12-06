@@ -8,7 +8,7 @@ If the server reports that the saved password is wrong, the mod forgets it. Join
 
 ## Continue
 
-Select **Continue** below **Start Game** to use the last character and destination you launched with RememberPassword. The button becomes available after you launch a world or join a server once with this version.
+**Continue** appears directly above **Start Game** when RememberPassword can resume your last character and destination. Launch a world or join a server with the mod to save a session.
 
 Continue opens local worlds in solo mode. For servers, it uses Valheim's usual join flow and submits any saved password automatically. If the character or local world is missing, choose another one through **Start Game**.
 

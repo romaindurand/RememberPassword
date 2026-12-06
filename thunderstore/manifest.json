@@ -1,6 +1,6 @@
 {
   "name": "RememberPassword",
-  "version_number": "1.3.0",
+  "version_number": "1.3.1",
   "website_url": "https://github.com/romaindurand/RememberPassword",
   "description": "Continue with your last character and world or server from the main menu. Remember server passwords and join without the password prompt. Client-side mod for Windows and Linux.",
   "dependencies": ["denikson-BepInExPack_Valheim-5.4.2360"]

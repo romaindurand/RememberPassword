@@ -14,7 +14,7 @@ namespace RememberPassword
     public sealed class Plugin : BaseUnityPlugin
     {
         private const string Guid = "fr.romaindurand.rememberpassword";
-        private const string Version = "1.3.0";
+        private const string Version = "1.3.1";
 
         private static Plugin instance;
         private readonly RememberCheckbox checkboxStyle = new RememberCheckbox();

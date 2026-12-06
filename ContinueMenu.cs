@@ -7,6 +7,7 @@ using HarmonyLib;
 using Splatform;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace RememberPassword
@@ -31,9 +32,7 @@ namespace RememberPassword
         private FejdStartup menu;
         private Button start;
         private Button button;
-        private Selectable next;
         private Navigation startNavigation;
-        private Navigation nextNavigation;
         private TMP_Text label;
 
         internal ContinueMenu(ConfigEntry<string> lastSession, Action<string> warn)
@@ -55,13 +54,13 @@ namespace RememberPassword
 
             menu = startup;
             startNavigation = start.navigation;
-            next = startNavigation.selectOnDown;
-            if (next)
-                nextNavigation = next.navigation;
 
             button = UnityEngine.Object.Instantiate(start, start.transform.parent, false);
             button.name = "RememberPassword Continue";
-            button.transform.SetSiblingIndex(start.transform.GetSiblingIndex() + 1);
+            button.transform.SetSiblingIndex(start.transform.GetSiblingIndex());
+            Navigation fromContinue = startNavigation;
+            fromContinue.selectOnDown = start;
+            button.navigation = fromContinue;
             button.onClick = new Button.ButtonClickedEvent();
             button.onClick.AddListener(Resume);
             label = button.GetComponentInChildren<TMP_Text>(true);
@@ -74,13 +73,11 @@ namespace RememberPassword
             if (menu && button)
             {
                 SetAvailable(false);
-                button.gameObject.SetActive(false);
                 UnityEngine.Object.Destroy(button.gameObject);
             }
             menu = null;
             start = null;
             button = null;
-            next = null;
             label = null;
         }
 
@@ -147,33 +144,27 @@ namespace RememberPassword
 
         private void SetAvailable(bool available)
         {
-            button.interactable = available;
-
             var buttons = new List<Button>(MenuButtons(menu));
             buttons.Remove(button);
             if (available)
-                buttons.Insert(buttons.IndexOf(start) + 1, button);
+                buttons.Insert(Math.Max(0, buttons.IndexOf(start)), button);
             MenuButtons(menu) = buttons.ToArray();
 
             Navigation fromStart = startNavigation;
             if (available)
-                fromStart.selectOnDown = button;
+                fromStart.selectOnUp = button;
             start.navigation = fromStart;
 
-            Navigation fromContinue = startNavigation;
-            fromContinue.selectOnUp = start;
-            button.navigation = fromContinue;
-
-            if (next && nextNavigation.selectOnUp == start)
+            if (!available)
             {
-                Navigation fromNext = nextNavigation;
-                if (available)
-                    fromNext.selectOnUp = button;
-                next.navigation = fromNext;
+                if (SelectedButton(menu) == button)
+                    SelectedButton(menu) = start;
+                EventSystem eventSystem = EventSystem.current;
+                if (eventSystem && eventSystem.currentSelectedGameObject == button.gameObject)
+                    start.Select();
             }
 
-            if (!available && SelectedButton(menu) == button)
-                SelectedButton(menu) = start;
+            button.gameObject.SetActive(available);
         }
 
         private void Resume()
