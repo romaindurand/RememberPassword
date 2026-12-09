@@ -20,3 +20,18 @@ Install BepInExPack for Valheim and RememberPassword on your Windows or Linux cl
 
 - **Windows** uses Windows Data Protection. Delete `BepInEx/config/fr.romaindurand.rememberpassword/` in your profile to forget all saved passwords.
 - **Linux** uses the session keyring through Secret Service and `libsecret` when available. If the Secret Service provider or `libsecret` is missing, the checkbox says **Remember password (plain text)**. Checking it stores the password without encryption in `$XDG_DATA_HOME/fr.romaindurand.rememberpassword/`, normally `~/.local/share/fr.romaindurand.rememberpassword/`. The directory and files use owner-only permissions. Delete the directory to clear the plain-text passwords. The mod uses the keyring again if one becomes available.
+
+## Changelog
+
+### 1.3.1 (2026-12-06)
+
+- **Continue** appears directly above **Start Game** when the last character and destination can be resumed.
+
+### 1.3.0 (2026-12-02)
+
+- Added **Continue** to reopen your last solo world or rejoin your last server with the same character.
+- Added Linux support. Passwords use the session keyring when available, with an explicit plain-text option when it is unavailable.
+
+### 1.1.0 (2026-12-02)
+
+- Added **Remember password** on Windows. The mod saves accepted passwords per server and fills them in automatically on future connections. It clears a saved password if the server rejects it as incorrect.
